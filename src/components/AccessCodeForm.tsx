@@ -38,13 +38,13 @@ export function AccessCodeForm() {
         <div>
           <span className="section-label">RESTRICTED ENTRY</span>
           <h2>Secure access</h2>
-          <p>Enter your assigned access code to continue to the operation.</p>
+          <p>Guardian access only. Enter the admin access code to open staff controls.</p>
         </div>
       </header>
       <section className="panel access-code-panel">
         <form className="space-y-5" onSubmit={submitCode}>
           <label className="block">
-            <span className="mb-2 block text-sm font-medium">Access code</span>
+            <span className="mb-2 block text-sm font-medium">Guardian access code</span>
             <input
               className="w-full rounded-lg border border-zinc-300 px-4 py-3"
               type="password"

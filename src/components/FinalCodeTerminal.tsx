@@ -1,36 +1,42 @@
 "use client";
 
 import { FormEvent, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 
-type Availability = "checking" | "locked" | "open" | "unavailable";
+type State = {
+  open: boolean;
+  unavailable?: boolean;
+  p12Status?: "OPEN" | "HOLD" | "FINAL_LOCK" | "SUCCESS";
+  gameStatus?: "ACTIVE" | "ENDED_SUCCESS" | "ENDED_HTW" | "ENDED_NO_WIN";
+  holdExpiresAt?: string | null;
+  elapsedSeconds?: number;
+};
 
 export function FinalCodeTerminal({ compact = false }: { compact?: boolean }) {
-  const [availability, setAvailability] = useState<Availability>("checking");
+  const [state, setState] = useState<State | null>(null);
   const [code, setCode] = useState("");
   const [message, setMessage] = useState("");
   const [loading, setLoading] = useState(false);
-  const [authorized, setAuthorized] = useState(false);
-  const [successDialogOpen, setSuccessDialogOpen] = useState(false);
+  const [now, setNow] = useState(0);
+
+  async function refresh() {
+    try {
+      const response = await fetch("/api/final-code", { cache: "no-store" });
+      if (!response.ok) throw new Error("Terminal status could not be loaded.");
+      setState(await response.json() as State);
+      setNow(Date.now());
+    } catch {
+      setState({ open: false, unavailable: true });
+    }
+  }
 
   useEffect(() => {
-    let active = true;
-    async function refresh() {
-      try {
-        const response = await fetch("/api/final-code", { cache: "no-store" });
-        if (active) {
-          setAvailability(response.ok ? "open" : response.status === 404 ? "locked" : "unavailable");
-        }
-      } catch {
-        if (active) setAvailability("unavailable");
-      }
-    }
-
-    void refresh();
-    const timerId = window.setInterval(() => void refresh(), 5000);
+    const initialId = window.setTimeout(() => void refresh(), 0);
+    const intervalId = window.setInterval(() => void refresh(), 3000);
+    const clockId = window.setInterval(() => setNow(Date.now()), 250);
     return () => {
-      active = false;
-      window.clearInterval(timerId);
+      window.clearTimeout(initialId);
+      window.clearInterval(intervalId);
+      window.clearInterval(clockId);
     };
   }, []);
 
@@ -44,198 +50,103 @@ export function FinalCodeTerminal({ compact = false }: { compact?: boolean }) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ code }),
       });
-      const result = (await response.json()) as {
-        succeeded?: boolean;
-        message?: string;
-        error?: string;
-      };
+      const result = await response.json() as { succeeded?: boolean; message?: string; error?: string };
       if (result.succeeded) {
-        setAuthorized(true);
-        setSuccessDialogOpen(true);
+        setState({ open: false, p12Status: "SUCCESS", gameStatus: "ENDED_SUCCESS" });
+        window.dispatchEvent(new Event("p12-success"));
         return;
+      } else {
+        setMessage(result.message ?? result.error ?? "NO MATCHING AUTHORIZATION");
       }
-      setMessage(result.message ?? result.error ?? "Submission could not be processed.");
+      await refresh();
     } catch {
-      setMessage("Submission could not be processed. Please try again.");
+      setMessage("Submission could not be processed. Please retry when service is available.");
     } finally {
       setLoading(false);
     }
   }
 
-  const successDialog = successDialogOpen && typeof document !== "undefined"
-    ? createPortal(
-        <div className="authorization-success-backdrop">
-          <section
-            aria-labelledby="authorization-success-title"
-            aria-modal="true"
-            className="authorization-success-modal"
-            onKeyDown={(event) => {
-              if (event.key === "Escape") setSuccessDialogOpen(false);
-            }}
-            role="dialog"
-          >
-            <span className="authorization-success-brand">HTW CENTRAL ARCHIVE</span>
-            <span className="authorization-success-status">AUTHORIZED</span>
-            <h1 id="authorization-success-title">H-001 AUTHORIZATION RECORDED</h1>
-            <h2 lang="zh">H-001 核准已記錄</h2>
-            <button
-              autoFocus
-              className="primary-action authorization-success-close"
-              onClick={() => setSuccessDialogOpen(false)}
-              type="button"
-            >
-              CLOSE
-            </button>
-          </section>
-        </div>,
-        document.body,
-      )
-    : null;
+  if (
+    state?.p12Status === "SUCCESS" ||
+    state?.gameStatus === "ENDED_SUCCESS" ||
+    state?.gameStatus === "ENDED_HTW" ||
+    state?.gameStatus === "ENDED_NO_WIN"
+  ) {
+    return null;
+  }
 
-  if (compact) {
-    const status =
-      availability === "open"
-        ? "INPUT OPEN"
-        : availability === "unavailable"
-          ? "UNAVAILABLE"
-          : availability === "checking"
-            ? "CHECKING"
-            : "LOCKED";
-
+  if (state?.unavailable) {
     return (
-      <section aria-label="Final code entry" className="compact-final-code">
-        <div className="compact-final-code-heading">
-          <h2>FINAL CODE · H-001</h2>
-          <span className={`status-badge ${availability === "open" ? "warning" : "locked"}`}>
-            {status}
-          </span>
-        </div>
-        {authorized ? (
-          <p className="compact-final-code-response" role="status">AUTHORIZED</p>
-        ) : availability === "open" ? (
-          <form className="compact-final-code-form" onSubmit={submit}>
-            <label className="sr-only" htmlFor="final-code-compact">Final authorization code</label>
-            <input
-              autoComplete="off"
-              disabled={loading}
-              id="final-code-compact"
-              maxLength={200}
-              onChange={(event) => setCode(event.target.value)}
-              placeholder="ENTER FINAL CODE"
-              required
-              value={code}
-            />
-            <button className="primary-action" disabled={loading} type="submit">
-              {loading ? "VERIFYING…" : "SUBMIT"}
-            </button>
-          </form>
-        ) : (
-          <p className="compact-final-code-response" role="status">
-            {availability === "unavailable" ? "SERVICE UNAVAILABLE" : "ENTRY LOCKED"}
-          </p>
-        )}
-        {message && <p className="compact-final-code-message" role="status">{message}</p>}
-        {successDialog}
-      </section>
+      <div className="terminal-state" role="alert">
+        <span className="eyebrow">AUTHORIZATION CHANNEL</span>
+        <h2>TERMINAL STATUS UNAVAILABLE</h2>
+        <p>Code entry is disabled until the server connection is restored.</p>
+      </div>
     );
   }
 
+  const held = state?.p12Status === "HOLD";
+  const locked = state?.p12Status === "FINAL_LOCK";
+  const holdRemaining =
+    held && state?.holdExpiresAt
+      ? Math.max(0, Math.ceil((Date.parse(state.holdExpiresAt) - now) / 1000))
+      : 0;
+
+  const content = held ? (
+    <div className="terminal-state" role="status">
+      <span className="eyebrow">AUTHORIZATION CHANNEL</span>
+      <h2>AUTHORIZATION TEMPORARILY HELD</h2>
+      <p className="terminal-countdown mono">{Math.floor(holdRemaining / 60)}:{String(holdRemaining % 60).padStart(2, "0")}</p>
+      <p>Code submissions are disabled during the hold.</p>
+    </div>
+  ) : locked ? (
+    <div className="terminal-state" role="status">
+      <span className="eyebrow">AUTHORIZATION CHANNEL</span>
+      <h2>EXECUTIVE AUTHORIZATION LOCKED</h2>
+      <p>Rejecting website and paper fallback attempts until T+75.</p>
+    </div>
+  ) : state?.open ? (
+    <form className="authorization-form" onSubmit={submit}>
+      <label htmlFor="p12-code">FINAL CODE</label>
+      <input
+        autoComplete="off"
+        disabled={loading}
+        id="p12-code"
+        maxLength={200}
+        onChange={(event) => setCode(event.target.value)}
+        value={code}
+        required
+      />
+      <button className="primary-action" disabled={loading} type="submit">
+        {loading ? "VERIFYING..." : "SUBMIT"}
+      </button>
+      {message && <p className="terminal-response" role="alert">{message}</p>}
+    </form>
+  ) : (
+    <div className="terminal-state" role="status">
+      <span className="eyebrow">AUTHORIZATION CHANNEL</span>
+      <h2>FINAL CODE LOCKED</h2>
+      <p>Available at T+57 when the game is active.</p>
+    </div>
+  );
+
+  if (compact) {
+    return (
+      <section className="compact-final-code" aria-label="Final code entry">
+        <h2>FINAL CODE · P12</h2>
+        {content}
+      </section>
+    );
+  }
   return (
-    <>
-      <div className="page-shell">
-        <header className="page-heading">
-          <div>
-            <span className="section-label">RESTRICTED AUTHORIZATION TERMINAL</span>
-            <h2>H-001 final authorization</h2>
-            <p>Authorization is one step in the final recovery process. A successful submission is not a victory or final decision.</p>
-          </div>
-          <span className={`status-badge ${availability === "open" ? "warning" : "locked"}`}>
-            {availability === "open" ? "INPUT ENABLED" : availability === "unavailable" ? "SYSTEM UNAVAILABLE" : "LOCKED"}
-          </span>
-        </header>
-
-        <section className="authorization-terminal panel">
-          <div className="terminal-heading">
-            <span className="terminal-mark">HTW / SECURE</span>
-            <span className="mono">AUTH · H-001</span>
-          </div>
-          {authorized ? (
-            <div className="terminal-state">
-              <span className="eyebrow">AUTHORIZATION ACCEPTED</span>
-              <h2>Recovery stage authorized.</h2>
-              <p>
-                Final authorization code verified. Complete the physical preservation process and final decision separately.
-              </p>
-              <ul className="mt-4 list-disc space-y-2 pl-5 text-left">
-                <li>Place C10 in the paper Final Case Report.</li>
-                <li>Link the front and reverse of C24 to C10.</li>
-                <li>Complete Red Evidence Box chain-of-custody; retain UNKNOWN fields.</li>
-                <li>Obtain signatures from three different departments by T+68.</li>
-              </ul>
-              <p className="mt-4">Authorization is recorded; this is not a win or final decision.</p>
-            </div>
-          ) : availability === "open" ? (
-            <>
-              <div className="terminal-prompt">
-                <span className="terminal-dot" />
-                <div>
-                  <span className="eyebrow">AUTHORIZATION CHANNEL</span>
-                  <h2>Enter the team authorization code</h2>
-                </div>
-              </div>
-              <form className="authorization-form" onSubmit={submit}>
-                <label className="sr-only" htmlFor="final-code">Final authorization code</label>
-                <input
-                  autoComplete="off"
-                  disabled={loading}
-                  id="final-code"
-                  maxLength={200}
-                  onChange={(event) => setCode(event.target.value)}
-                  placeholder="ENTER AUTHORIZATION"
-                  required
-                  value={code}
-                />
-                <button className="primary-action" disabled={loading} type="submit">
-                  {loading ? "VERIFYING…" : "SUBMIT AUTHORIZATION"}
-                </button>
-              </form>
-            </>
-          ) : (
-            <div className={availability === "unavailable" ? "terminal-state error-state" : "terminal-state"}>
-              <span className="eyebrow">SYSTEM RESPONSE</span>
-              <h2>
-                {availability === "checking"
-                  ? "Checking authorization window"
-                  : availability === "unavailable"
-                    ? "Availability cannot be confirmed"
-                    : "Authorization channel locked"}
-              </h2>
-              <p>
-                {availability === "locked"
-                  ? "The final-code service will determine availability from the official game timer. No code input is available while locked."
-                  : availability === "unavailable"
-                    ? "The service could not verify the release state. Input remains unavailable; retry after connectivity is restored."
-                    : "Verifying the official release state…"}
-              </p>
-            </div>
-          )}
-
-          {message && (
-            <p className="terminal-response" role="status">
-              {message}
-            </p>
-          )}
-          <div className="terminal-footer">
-            <span>NO PLAYER BALLOT OR ENDING DECISION IS RECORDED HERE</span>
-            <span>H-001 AUTHORIZATION ONLY</span>
-          </div>
-        </section>
-
-        <p className="panel-copy final-code-note">
-          This terminal accepts the configured final authorization only and records the result for Guardian review. Paper-only checks remain Guardian-managed.
-        </p>
-      </div>
-      {successDialog}
-    </>
+    <main className="page-shell">
+      <header className="page-heading">
+        <div>
+          <span className="section-label">H-001 AUTHORIZATION</span>
+          <h1>FINAL CODE</h1>
+        </div>
+      </header>
+      <section className="authorization-terminal panel">{content}</section>
+    </main>
   );
 }

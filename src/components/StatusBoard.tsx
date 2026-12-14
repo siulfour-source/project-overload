@@ -4,10 +4,8 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RedIndicator } from "@/components/RedIndicator";
 import {
-  GAME_DURATION_SECONDS,
   type GameState,
 } from "@/utils/game/constants";
-import { createClient } from "@/utils/supabase/client";
 
 type BoardState = {
   statuses: Record<string, string | null>;
@@ -19,22 +17,13 @@ type BoardState = {
     bodyEn: string;
     bodyZh: string;
   } | null;
-  c31Status: string;
-  c31ReleasedAt: string | null;
   morseWarning: boolean;
   morseSignalStartSeconds: number;
-  morseControlWarning?: boolean;
   timer: { running: boolean; elapsedSeconds: number; remainingSeconds: number };
   finalCodeOpen: boolean;
   signalAvailable: boolean;
   morseTextFallbackAvailable: boolean;
   gameState: GameState;
-  ending: {
-    titleEn: string;
-    titleZh: string;
-    bodyEn: string | null;
-    bodyZh: string | null;
-  } | null;
 };
 
 type OverviewEvent = {
@@ -44,40 +33,7 @@ type OverviewEvent = {
   title_zh: string;
   body_en: string;
   body_zh: string;
-  officialAnnouncement: { en: string; zh: string };
-  playerExperience: { en: string; zh: string };
-  playerActions: { en: string; zh: string };
-  clueIds: string[];
-  departments: string[];
-  locations: string[];
-  statusImpact: { en: string; zh: string };
-  followUp: { en: string; zh: string };
-  conditional?: boolean;
 };
-
-function OverviewEventDetail({
-  label,
-  value,
-  translation,
-}: {
-  label: string;
-  value: string | string[];
-  translation?: string;
-}) {
-  return (
-    <section className="compact-event-detail">
-      <span className="compact-event-detail-label">{label}</span>
-      {Array.isArray(value) ? (
-        <ul>
-          {value.map((item, index) => <li key={`${item}-${index}`}>{item}</li>)}
-        </ul>
-      ) : (
-        <p>{value}</p>
-      )}
-      {translation && <p lang="zh">{translation}</p>}
-    </section>
-  );
-}
 
 const indicators = [
   ["cityStability", "City stability", "城市穩定度"],
@@ -155,18 +111,6 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
       void refresh();
       if (compact) void refreshEvents();
     }, 5000);
-    const supabase = createClient();
-    const channel = supabase
-      .channel("projector-public-event-feed")
-      .on(
-        "postgres_changes",
-        { event: "INSERT", schema: "public", table: "public_event_feed" },
-        () => {
-          void refresh();
-          if (compact) void refreshEvents();
-        },
-      )
-      .subscribe();
     const clockId = window.setInterval(() => {
       setBoard((current) => {
         if (!current) return current;
@@ -174,10 +118,7 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
         const elapsedSeconds =
           current.timer.elapsedSeconds + Number(current.timer.running);
         const signalStartSeconds = current.morseSignalStartSeconds;
-        const textFallbackSeconds = Math.min(
-          GAME_DURATION_SECONDS,
-          signalStartSeconds + 20,
-        );
+        const textFallbackSeconds = signalStartSeconds;
 
         return {
           ...current,
@@ -201,7 +142,6 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
       active = false;
       window.clearInterval(refreshId);
       window.clearInterval(clockId);
-      void supabase.removeChannel(channel);
     };
   }, [compact]);
 
@@ -230,6 +170,19 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
           </span>
         </section>
 
+        <section className="compact-status-values panel" aria-label="Fictional status values">
+          <span className="compact-panel-label">FICTIONAL STATUS VALUES</span>
+          <div className="compact-status-grid">
+            {indicators.map(([key, titleEn, titleZh]) => (
+              <article className="compact-status-item" key={key}>
+                <span>{titleEn}</span>
+                <strong>{board?.statuses[key] ?? "—"}</strong>
+                <small lang="zh">{titleZh}</small>
+              </article>
+            ))}
+          </div>
+        </section>
+
         <section aria-label="Latest released event" className="compact-latest-event panel">
           <div className="compact-event-heading">
             <span className="compact-panel-label">LATEST EVENT</span>
@@ -241,66 +194,16 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
               <div className="compact-event-card-meta">
                 <span className="mono">{overviewEventCode(latestEvent)}</span>
                 <span className="mono">{overviewEventTime(latestEvent)}</span>
-                <span className={`compact-event-status${latestEvent.conditional ? " is-conditional" : ""}`}>
-                  {latestEvent.conditional
-                    ? "CONDITIONAL"
-                    : latestEvent.event_code === "E18"
-                      ? "POST-GAME"
-                      : "RELEASED"}
+                <span className="compact-event-status">
+                  {latestEvent.event_code === "E18" ? "POST-GAME" : "RELEASED"}
                 </span>
               </div>
               <div className="compact-event-title">
                 <h2>{latestEvent.title_en}</h2>
                 <h3 lang="zh">{latestEvent.title_zh}</h3>
               </div>
-              <div className="compact-event-details-grid">
-                <OverviewEventDetail
-                  label="RELEASED EVENT MESSAGE / 已發布事件訊息"
-                  value={latestEvent.body_en}
-                  translation={latestEvent.body_zh}
-                />
-                <OverviewEventDetail
-                  label="OFFICIAL ANNOUNCEMENT / 官方公告"
-                  value={latestEvent.officialAnnouncement.en}
-                  translation={latestEvent.officialAnnouncement.zh}
-                />
-                <OverviewEventDetail
-                  label="PLAYER EXPERIENCE / 玩家體驗"
-                  value={latestEvent.playerExperience.en}
-                  translation={latestEvent.playerExperience.zh}
-                />
-                <OverviewEventDetail
-                  label="PLAYER ACTIONS / 玩家行動"
-                  value={latestEvent.playerActions.en}
-                  translation={latestEvent.playerActions.zh}
-                />
-                <OverviewEventDetail
-                  label="RELEASED EVIDENCE / 已發放證物"
-                  value={
-                    latestEvent.clueIds.filter((clueId) => clueId !== "C31").length > 0
-                      ? latestEvent.clueIds.filter((clueId) => clueId !== "C31")
-                      : [latestEvent.event_code === "E12" ? "Status Board · paper prompt" : "No evidence IDs"]
-                  }
-                />
-                <OverviewEventDetail
-                  label="DEPARTMENTS / 部門"
-                  value={latestEvent.departments.length ? latestEvent.departments : ["NOT SPECIFIED"]}
-                />
-                <OverviewEventDetail
-                  label="LOCATIONS / 地點"
-                  value={latestEvent.locations.length ? latestEvent.locations : ["NOT SPECIFIED"]}
-                />
-                <OverviewEventDetail
-                  label="PUBLIC STATUS IMPACT / 公開狀態影響"
-                  value={latestEvent.statusImpact.en}
-                  translation={latestEvent.statusImpact.zh}
-                />
-                <OverviewEventDetail
-                  label="FOLLOW-UP / 後續連結"
-                  value={latestEvent.followUp.en}
-                  translation={latestEvent.followUp.zh}
-                />
-              </div>
+              <p className="compact-event-announcement">{latestEvent.body_en}</p>
+              <p className="compact-event-announcement" lang="zh">{latestEvent.body_zh}</p>
             </article>
           ) : (
             <p className="compact-event-empty">
@@ -317,11 +220,6 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
             signalAvailable={board?.signalAvailable ?? false}
             textFallbackAvailable={board?.morseTextFallbackAvailable ?? false}
           />
-          {board?.morseControlWarning && (
-            <p className="morse-control-warning" role="status">
-              Guardian timing controls unavailable; the default T+12:30 signal schedule is active.
-            </p>
-          )}
         </section>
       </div>
     );
@@ -353,23 +251,15 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
         </div>
       </section>
 
-      {board?.c31Status && board.c31Status !== "SEALED" && (
-        <section className="panel mt-6 border-amber-400 bg-amber-50/80">
-          <span className="section-label">CONTROLLED DISCLOSURE ALERT</span>
-          <h2 className="mt-1 text-lg font-semibold">C31 · {board.c31Status}</h2>
-          {board.c31ReleasedAt && (
-            <p className="panel-copy">Approved summary released at {new Date(board.c31ReleasedAt).toLocaleTimeString()}.</p>
-          )}
-        </section>
-      )}
-
       <section className="overview-section">
         <div className="section-heading-row">
           <div>
             <span className="section-label">SYSTEM READINGS</span>
             <h2>Operational indicators</h2>
           </div>
-          <span className="panel-copy">Guardian-managed fictional values · no derived percentages</span>
+          <span className="panel-copy">
+            Guardian-managed fictional values · display only, never determine the game ending
+          </span>
         </div>
         <div className="metric-grid status-metric-grid">
           {indicators.map(([key, titleEn, titleZh]) => (
@@ -382,6 +272,7 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
         </div>
         <p className="panel-copy mt-3">
           Automatic status changes are disabled. Values change only through a producer-approved, signed status table.
+          These values are visual only and never determine the game ending.
         </p>
       </section>
 
@@ -421,15 +312,6 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
         </section>
       </div>
 
-      {board?.ending && (
-        <section className="panel ending-panel">
-          <span className="section-label">GUARDIAN-RELEASED OUTCOME</span>
-          <h2>{board.ending.titleEn} / {board.ending.titleZh}</h2>
-          {board.ending.bodyEn && <p>{board.ending.bodyEn}</p>}
-          {board.ending.bodyZh && <p>{board.ending.bodyZh}</p>}
-        </section>
-      )}
-
       {error && <p className="error-state" role="status">{error}</p>}
       {board?.morseWarning && (
         <section className="panel mt-5" aria-label="MORSE-S1 signal">
@@ -440,11 +322,6 @@ export function StatusBoard({ compact = false }: { compact?: boolean }) {
             signalAvailable={board.signalAvailable}
             textFallbackAvailable={board.morseTextFallbackAvailable}
           />
-          {board.morseControlWarning && (
-            <p className="morse-control-warning" role="status">
-              Guardian timing controls unavailable; the default T+12:30 signal schedule is active.
-            </p>
-          )}
           <p className="panel-copy mt-2">
             Static Morse characters are provided as an accessibility alternative. No decoded phrase is shown.
           </p>

@@ -1,5 +1,3 @@
-import { DepartmentDirectory } from "@/components/DepartmentDirectory";
-import { FinalCodeTerminal } from "@/components/FinalCodeTerminal";
 import { StatusBoard } from "@/components/StatusBoard";
 
 export function OverviewDashboard() {
@@ -10,10 +8,6 @@ export function OverviewDashboard() {
         <span>ROOM 215</span>
       </header>
       <StatusBoard compact />
-      <div className="compact-lower-grid">
-        <DepartmentDirectory compact />
-        <FinalCodeTerminal compact />
-      </div>
     </div>
   );
 }

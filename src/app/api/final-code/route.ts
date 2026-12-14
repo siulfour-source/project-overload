@@ -1,150 +1,90 @@
-import { createHmac } from "node:crypto";
 import { NextResponse } from "next/server";
-import { createAdminClient } from "@/utils/supabase/admin";
-import {
-  createFinalAuthorizationSession,
-  FINAL_AUTHORIZATION_COOKIE,
-  FINAL_AUTHORIZATION_SESSION_SECONDS,
-} from "@/utils/game/final-authorization-session";
-import { normalizeFinalCode } from "@/utils/game/final-code";
+import { normalizeFinalCode, PROJECT_EVERGREEN_P12 } from "@/utils/game/final-code";
 import {
   FINAL_CODE_RELEASE_SECONDS,
   getGameRuntime,
 } from "@/utils/game/runtime";
-const MAX_ATTEMPTS_PER_WINDOW = 20;
 
-async function getCodeAvailability() {
+async function availability() {
   const runtime = await getGameRuntime();
+  const board = runtime.board as Record<string, unknown>;
   return {
     open:
-      runtime.board.game_started_at !== null &&
-      ["ACTIVE", "PAUSED", "COMPLETED"].includes(runtime.gameState) &&
-      runtime.elapsedSeconds >= FINAL_CODE_RELEASE_SECONDS,
+      runtime.gameState === "ACTIVE" &&
+      runtime.elapsedSeconds >= FINAL_CODE_RELEASE_SECONDS &&
+      runtime.elapsedSeconds < 4500 &&
+      board.p12_status === "OPEN",
+    p12Status: board.p12_status ?? "OPEN",
+    holdExpiresAt: board.hold_expires_at ?? null,
+    lockUntil: board.lock_until ?? null,
+    gameStatus: board.game_status ?? "ACTIVE",
+    elapsedSeconds: runtime.elapsedSeconds,
   };
 }
 
 export async function GET() {
   try {
-    const availability = await getCodeAvailability();
-    return NextResponse.json(availability, {
-      status: availability.open ? 200 : 404,
+    const result = await availability();
+    return NextResponse.json(result, {
+      status: 200,
       headers: { "Cache-Control": "no-store" },
     });
   } catch {
     return NextResponse.json(
-      {
-        open: false,
-        error: "Final Code availability is temporarily unavailable. / 最終核准暫時未能顯示。",
-      },
+      { open: false, error: "Final Code status is temporarily unavailable." },
       { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 }
 
 export async function POST(request: Request) {
-  let submittedCode: unknown;
+  let code: unknown;
   try {
-    const body = (await request.json()) as { code?: unknown };
-    submittedCode = body.code;
+    code = (await request.json() as { code?: unknown }).code;
   } catch {
-    return NextResponse.json({ error: "Invalid submission. / 提交資料無效。" }, { status: 400 });
+    return NextResponse.json({ error: "Invalid submission." }, { status: 400 });
+  }
+  if (typeof code !== "string" || code.length > 200) {
+    return NextResponse.json({ error: "Invalid submission." }, { status: 400 });
   }
 
-  if (typeof submittedCode !== "string" || submittedCode.length > 200) {
-    return NextResponse.json({ error: "Invalid submission. / 提交資料無效。" }, { status: 400 });
-  }
-
-  let availability: { open: boolean };
+  let runtime;
   try {
-    availability = await getCodeAvailability();
+    runtime = await getGameRuntime();
   } catch {
     return NextResponse.json(
-      {
-        error: "Final Code availability is temporarily unavailable. / 最終核准暫時未能顯示。",
-      },
+      { error: "Final Code status is temporarily unavailable." },
       { status: 503 },
     );
   }
-
-  if (!availability.open) {
-    return NextResponse.json(
-      { open: false, error: "Final authorization is not available yet. / 最終核准尚未開放。" },
-      { status: 403 },
-    );
-  }
-
-  const expectedCode = process.env.FINAL_AUTHORIZATION_CODE;
-  if (!expectedCode) {
-    return NextResponse.json(
-      { error: "Final Code has not been configured by the Guardian. / 最終核准尚未由 Guardian 設定。" },
-      { status: 503 },
-    );
-  }
-
-  const admin = createAdminClient();
-  const forwardedFor = request.headers.get("x-forwarded-for");
-  const ipAddress =
-    request.headers.get("x-real-ip") ?? forwardedFor?.split(",")[0]?.trim() ?? "unknown";
-  const ipHash = createHmac("sha256", process.env.SUPABASE_SERVICE_ROLE_KEY!)
-    .update(ipAddress)
-    .digest("hex");
-
-  const { data: attemptCount, error: rateError } = await admin.rpc(
-    "consume_final_code_attempt",
-    { p_ip_hash: ipHash },
-  );
-
-  if (rateError) {
-    return NextResponse.json(
-      { error: "Submission could not be processed. Please try again. / 提交未能處理，請重試。" },
-      { status: 503 },
-    );
-  }
-
-  if (Number(attemptCount) > MAX_ATTEMPTS_PER_WINDOW) {
-    return NextResponse.json(
-      {
-        succeeded: false,
-        message:
-          "No matching authorization. Check the team's final record and try again. / 找不到相符的核准記錄。請核對隊伍的最終資料後再試。",
-      },
-      { status: 200 },
-    );
-  }
-
-  const succeeded =
-    normalizeFinalCode(submittedCode) === normalizeFinalCode(expectedCode);
-  const { error: logError } = await admin
-    .from("final_code_attempts")
-    .insert({ succeeded });
-
-  if (logError) {
-    return NextResponse.json(
-      { error: "Submission could not be recorded. Please try again. / 提交未能記錄，請重試。" },
-      { status: 503 },
-    );
-  }
-
-  const response = NextResponse.json({
-    succeeded,
-    message: succeeded
-      ? "H-001 authorization recorded. Continue with the paper preservation checklist. / H-001 核准已記錄。請繼續完成紙本保存核對表。"
-      : "No matching authorization. Check the team's final record and try again. / 找不到相符的核准記錄。請核對隊伍的最終資料後再試。",
+  const { data, error } = await runtime.admin.rpc("guardian_submit_p12", {
+    p_succeeded: normalizeFinalCode(code) === normalizeFinalCode(PROJECT_EVERGREEN_P12),
+    p_action_source: "web",
   });
-
-  if (succeeded) {
-    response.cookies.set(
-      FINAL_AUTHORIZATION_COOKIE,
-      createFinalAuthorizationSession(),
-      {
-        httpOnly: true,
-        secure: new URL(request.url).protocol === "https:",
-        sameSite: "strict",
-        path: "/final-success",
-        maxAge: FINAL_AUTHORIZATION_SESSION_SECONDS,
-      },
+  if (error) {
+    return NextResponse.json(
+      { error: "Submission could not be processed." },
+      { status: 503, headers: { "Cache-Control": "no-store" } },
     );
   }
 
-  return response;
+  const result = data as {
+    accepted?: boolean;
+    message?: string;
+    error?: string;
+  };
+  if (result.accepted) {
+    return NextResponse.json(
+      { succeeded: true, message: "AUTHORIZATION ACCEPTED" },
+      { headers: { "Cache-Control": "no-store" } },
+    );
+  }
+
+  return NextResponse.json(
+    {
+      succeeded: false,
+      message: result.error ?? result.message ?? "NO MATCHING AUTHORIZATION",
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
 }

@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { FinalCodeTerminal } from "@/components/FinalCodeTerminal";
 
 export default function FinalCodePage() {
-  redirect("/#final-code");
+  return <FinalCodeTerminal />;
 }

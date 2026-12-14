@@ -3,7 +3,6 @@ import { NextResponse } from "next/server";
 import { createAdminClient } from "@/utils/supabase/admin";
 
 const SESSION_SECONDS = 8 * 60 * 60;
-const ROLE_SESSION_SECONDS = 30 * 24 * 60 * 60;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 function errorResponse(message: string, status: number) {
@@ -109,32 +108,5 @@ export async function POST(request: Request) {
     return createGuardianSession(admin, guardianCode.guardian_user_id);
   }
 
-  const { data: accessCode, error: lookupError } = await admin
-    .from("secret_access_codes")
-    .select("user_id")
-    .eq("code_hash", codeHash)
-    .in("status", ["READY", "REDEEMED"])
-    .maybeSingle();
-  if (lookupError) {
-    return errorResponse("Code access is temporarily unavailable.", 503);
-  }
-  if (!accessCode) return errorResponse("Access code is invalid or unavailable.", 403);
-
-  const token = randomBytes(32).toString("hex");
-  const tokenHash = createHash("sha256").update(token).digest("hex");
-  const { data, error } = await admin.rpc("redeem_secret_access_code", {
-    p_user_id: accessCode.user_id,
-    p_code_hash: codeHash,
-    p_token_hash: tokenHash,
-  });
-  if (error || !Array.isArray(data) || !data[0]?.secret_role) {
-    return errorResponse("Access code is invalid or unavailable.", 403);
-  }
-
-  const response = NextResponse.json(
-    { ok: true, destination: "/" },
-    { headers: { "Cache-Control": "no-store" } },
-  );
-  setSessionCookie(response, "x1x2_access", token, ROLE_SESSION_SECONDS);
-  return response;
+  return errorResponse("Access code is invalid or unavailable.", 403);
 }

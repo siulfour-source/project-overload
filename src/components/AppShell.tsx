@@ -3,10 +3,13 @@
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { P12EndingOverlay } from "@/components/P12EndingOverlay";
 
 const navigation = [
-  { href: "/", label: "Overview", code: "01" },
-  { href: "/login", label: "Secure access", code: "02" },
+  { href: "/", label: "Status board", code: "01" },
+  { href: "/events", label: "Events", code: "02" },
+  { href: "/morse-code", label: "Morse", code: "03" },
+  { href: "/final-code", label: "Final code", code: "04" },
 ];
 
 const guardianNavigation = [
@@ -112,6 +115,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       )}
 
       <main className={`app-workspace${guardianAdmin ? " guardian-workspace" : ""}`}>{children}</main>
+      {!guardianAdmin && <P12EndingOverlay />}
     </div>
   );
 }

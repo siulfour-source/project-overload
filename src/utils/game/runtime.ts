@@ -9,15 +9,12 @@ import {
 export {
   C24_DISPLAY_SECONDS,
   C31_INSTRUCTIONS_SECONDS,
-  C31_VERIFICATION_DEADLINE_SECONDS,
   C32_RELEASE_SECONDS,
-  FINAL_VOTE_START_SECONDS,
   FINAL_CODE_RELEASE_SECONDS,
   GAME_DURATION_SECONDS,
   MORSE_SIGNAL_RELEASE_SECONDS,
   MORSE_TEXT_FALLBACK_SECONDS,
   MORSE_WARNING_SECONDS,
-  PRESERVATION_DEADLINE_SECONDS,
   type GameState,
 } from "@/utils/game/constants";
 
@@ -30,6 +27,11 @@ export async function getGameRuntime() {
     ]);
 
   if (error || elapsedError) throw new Error("Game state could not be loaded.");
+
+  const { error: holdExpirationError } = await admin.rpc("process_p12_hold_expiration");
+  if (holdExpirationError) {
+    throw new Error("P12 hold status could not be refreshed.");
+  }
 
   let elapsedSeconds = Math.min(GAME_DURATION_SECONDS, Number(elapsed));
 
@@ -54,7 +56,6 @@ export async function getGameRuntime() {
   if (c31ReleaseError) {
     throw new Error("The conditional E16 release could not be processed.");
   }
-
   const [{ data: board, error: boardError }, { data: currentElapsed, error: currentElapsedError }] =
     await Promise.all([
       admin.from("game_board").select("*").eq("id", true).single(),

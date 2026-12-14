@@ -3,6 +3,8 @@ export const STATUS_VARIABLES = [
   { key: "network_integrity", publicKey: "networkIntegrity", label: "Network Integrity" },
   { key: "infection_index", publicKey: "infectionIndex", label: "Infection Index" },
   { key: "city_stability", publicKey: "cityStability", label: "City Stability" },
+  { key: "public_trust", publicKey: "publicTrust", label: "Public Trust" },
+  { key: "radiation_index", publicKey: "radiationIndex", label: "Radiation Index" },
 ] as const;
 
 export const DOCUMENTED_INITIAL_STATUS_VALUES = {
